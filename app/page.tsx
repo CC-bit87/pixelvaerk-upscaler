@@ -552,7 +552,10 @@ export default function Home() {
               <div className="relative z-10 flex h-full w-full flex-col items-center justify-center gap-4">
                 <div
                   className="comparison relative max-h-[454px] max-w-full overflow-hidden border border-white/10 bg-black shadow-2xl"
-                  style={{ aspectRatio: `${result.width} / ${result.height}` }}
+                  style={{
+                    aspectRatio: `${result.width} / ${result.height}`,
+                    width: `min(100%, ${454 * (result.width / result.height)}px)`,
+                  }}
                 >
                   <NextImage
                     src={result.url}
