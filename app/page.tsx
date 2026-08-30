@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ImageIcon,
   Info,
-  Layers3,
   LoaderCircle,
   RotateCcw,
   ScanLine,
@@ -27,7 +26,7 @@ import {
   ProgressLabel,
   ProgressTrack,
 } from '@/components/ui/progress';
-import { Slider } from '@/components/ui/slider';
+import { runSuperResolution } from '@/lib/super-resolution';
 
 type ImageInfo = {
   file: File;
@@ -41,16 +40,9 @@ type ResultInfo = {
   url: string;
   width: number;
   height: number;
-  method: 'ai' | 'precision';
-  model?: string;
-  cost?: number;
-  duration: number;
-  note?: string;
-};
-
-type ApiStatus = {
-  configured: boolean;
   model: string;
+  backend: 'WebGPU' | 'WASM';
+  duration: number;
 };
 
 type UpscaleScale = 2 | 4 | 8 | 16 | 32;
@@ -58,7 +50,6 @@ type UpscaleScale = 2 | 4 | 8 | 16 | 32;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_OUTPUT_PIXELS = 64_000_000;
 const MAX_OUTPUT_DIMENSION = 8192;
-const MAX_SHARPEN_PIXELS = 16_000_000;
 const SCALE_OPTIONS: readonly UpscaleScale[] = [2, 4, 8, 16, 32];
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -81,86 +72,6 @@ function formatBytes(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function dataUrlToBlob(dataUrl: string) {
-  const [header, content] = dataUrl.split(',', 2);
-  const mime = header.match(/data:([^;]+)/)?.[1] || 'image/png';
-  const bytes = atob(content);
-  const output = new Uint8Array(bytes.length);
-  for (let index = 0; index < bytes.length; index += 1) {
-    output[index] = bytes.charCodeAt(index);
-  }
-  return new Blob([output], { type: mime });
-}
-
-function canvasToBlob(canvas: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('Billedet kunne ikke eksporteres.'));
-    }, 'image/png');
-  });
-}
-
-async function renderExactSize(
-  source: Blob,
-  width: number,
-  height: number,
-  strength: number,
-  onProgress?: (value: number) => void,
-) {
-  const bitmap = await createImageBitmap(source);
-  const sourceCanvas = document.createElement('canvas');
-  sourceCanvas.width = bitmap.width;
-  sourceCanvas.height = bitmap.height;
-  const sourceContext = sourceCanvas.getContext('2d', { alpha: true, willReadFrequently: true });
-  if (!sourceContext) throw new Error('Browserens billedmotor kunne ikke startes.');
-  sourceContext.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  onProgress?.(55);
-
-  const sourcePixels = sourceCanvas.width * sourceCanvas.height;
-  if (sourcePixels <= MAX_SHARPEN_PIXELS && sourceCanvas.width > 2 && sourceCanvas.height > 2) {
-    const imageData = sourceContext.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-    const original = new Uint8ClampedArray(imageData.data);
-    const output = imageData.data;
-    const rowStride = sourceCanvas.width * 4;
-    const amount = 0.08 + (Math.min(100, Math.max(0, strength)) / 100) * 0.28;
-
-    for (let y = 1; y < sourceCanvas.height - 1; y += 1) {
-      for (let x = 1; x < sourceCanvas.width - 1; x += 1) {
-        const index = y * rowStride + x * 4;
-        for (let channel = 0; channel < 3; channel += 1) {
-          const center = original[index + channel];
-          const edge =
-            center * 4 -
-            original[index - 4 + channel] -
-            original[index + 4 + channel] -
-            original[index - rowStride + channel] -
-            original[index + rowStride + channel];
-          output[index + channel] = center + edge * amount;
-        }
-      }
-      if (y % 240 === 0) {
-        onProgress?.(55 + Math.round((y / sourceCanvas.height) * 18));
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-    }
-    sourceContext.putImageData(imageData, 0, 0);
-  }
-
-  onProgress?.(76);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d', { alpha: true });
-  if (!context) throw new Error('Browserens billedmotor kunne ikke startes.');
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(sourceCanvas, 0, 0, width, height);
-  onProgress?.(96);
-  return canvasToBlob(canvas);
-}
-
 function loadDimensions(url: string) {
   return new Promise<{ width: number; height: number }>((resolve, reject) => {
     const preview = new Image();
@@ -175,8 +86,6 @@ export default function Home() {
   const [image, setImage] = useState<ImageInfo | null>(null);
   const [result, setResult] = useState<ResultInfo | null>(null);
   const [scale, setScale] = useState<UpscaleScale>(4);
-  const [mode, setMode] = useState<'precision' | 'ai'>('ai');
-  const [strength, setStrength] = useState(62);
   const [compare, setCompare] = useState(50);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
@@ -184,14 +93,6 @@ export default function Home() {
   const [stage, setStage] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
-  const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
-
-  useEffect(() => {
-    fetch('/api/status')
-      .then((response) => response.json() as Promise<ApiStatus>)
-      .then(setApiStatus)
-      .catch(() => setApiStatus({ configured: false, model: 'Ikke tilgængelig' }));
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -280,87 +181,29 @@ export default function Home() {
     setProgress(10);
     setStage('Læser originalens struktur');
 
-    let simulatedProgress: ReturnType<typeof setInterval> | undefined;
     try {
-      let outputBlob: Blob;
-      let outputMethod: 'ai' | 'precision' = mode;
-      let model: string | undefined;
-      let cost: number | undefined;
-      let note: string | undefined;
+      const enhanced = await runSuperResolution(
+        image.file,
+        targetWidth,
+        targetHeight,
+        ({ value, stage: nextStage }) => {
+          setProgress(value);
+          setStage(nextStage);
+        },
+      );
 
-      if (mode === 'ai' && apiStatus?.configured) {
-        setProgress(24);
-        setStage('AI rekonstruerer fine detaljer');
-        simulatedProgress = setInterval(() => {
-          setProgress((current) => Math.min(86, current + Math.max(1, Math.round((88 - current) / 12))));
-        }, 550);
-
-        try {
-          const body = new FormData();
-          body.append('image', image.file);
-          body.append('scale', String(scale));
-          body.append('strength', String(strength));
-          const response = await fetch('/api/upscale', { method: 'POST', body });
-          const payload = (await response.json()) as {
-            image?: string;
-            model?: string;
-            cost?: number;
-            error?: string;
-          };
-          if (!response.ok || !payload.image) {
-            throw new Error(payload.error || 'AI-behandlingen mislykkedes.');
-          }
-          if (simulatedProgress) clearInterval(simulatedProgress);
-          setProgress(90);
-          setStage('Låser den præcise outputstørrelse');
-          const generatedBlob = dataUrlToBlob(payload.image);
-          outputBlob = await renderExactSize(
-            generatedBlob,
-            targetWidth,
-            targetHeight,
-            strength,
-            setProgress,
-          );
-          model = payload.model;
-          cost = payload.cost;
-        } catch (aiError) {
-          if (simulatedProgress) clearInterval(simulatedProgress);
-          outputMethod = 'precision';
-          note = `${aiError instanceof Error ? aiError.message : 'AI-tjenesten svarede ikke.'} Den lokale skarphedsmotor færdiggjorde billedet i stedet.`;
-          setProgress(48);
-          setStage('Skifter sikkert til lokal skarphed');
-          outputBlob = await renderExactSize(
-            image.file,
-            targetWidth,
-            targetHeight,
-            strength,
-            setProgress,
-          );
-        }
-      } else {
-        if (mode === 'ai') {
-          outputMethod = 'precision';
-          note = 'OpenRouter-nøglen er ikke sat endnu, så den lokale skarphedsmotor blev brugt.';
-        }
-        setProgress(42);
-        setStage('Forstærker kanter og skalerer præcist');
-        outputBlob = await renderExactSize(image.file, targetWidth, targetHeight, strength, setProgress);
-      }
-
-      const url = URL.createObjectURL(outputBlob);
+      const url = URL.createObjectURL(enhanced.blob);
       const dimensions = await loadDimensions(url);
       setProgress(100);
       setStage('Færdig');
       setResult({
-        blob: outputBlob,
+        blob: enhanced.blob,
         url,
         width: dimensions.width,
         height: dimensions.height,
-        method: outputMethod,
-        model,
-        cost,
+        model: enhanced.model,
+        backend: enhanced.backend,
         duration: (performance.now() - startedAt) / 1000,
-        note,
       });
     } catch (processingError) {
       setProgress(0);
@@ -371,7 +214,6 @@ export default function Home() {
           : 'Der opstod en fejl under billedbehandlingen.',
       );
     } finally {
-      if (simulatedProgress) clearInterval(simulatedProgress);
       setIsProcessing(false);
     }
   };
@@ -401,18 +243,8 @@ export default function Home() {
 
           <div className="flex items-center gap-2">
             <span className="hidden items-center gap-2 rounded-full border border-white/8 bg-white/[0.035] px-3 py-1.5 text-xs text-muted-foreground sm:flex">
-              <span
-                className={`size-1.5 rounded-full ${
-                  apiStatus?.configured
-                    ? 'bg-accent shadow-[0_0_9px_rgb(184_255_61/70%)]'
-                    : 'bg-amber-400 shadow-[0_0_9px_rgb(251_191_36/70%)]'
-                }`}
-              />
-              {apiStatus === null
-                ? 'Kontrollerer AI'
-                : apiStatus.configured
-                  ? 'OpenRouter klar'
-                  : 'Lokal skarphed klar'}
+              <span className="size-1.5 rounded-full bg-accent shadow-[0_0_9px_rgb(184_255_61/70%)]" />
+              True SR · lokal behandling
             </span>
             <Button
               variant="ghost"
@@ -432,37 +264,22 @@ export default function Home() {
           <section className="panel p-4">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <p className="eyebrow">01 / Metode</p>
-                <h2 className="mt-1 text-sm font-semibold">Vælg behandling</h2>
+                <p className="eyebrow">01 / Motor</p>
+                <h2 className="mt-1 text-sm font-semibold">Ægte super-resolution</h2>
               </div>
               <Sparkles className="mt-0.5 size-4 text-accent" />
             </div>
 
-            <fieldset className="grid grid-cols-2 gap-2">
-              <legend className="sr-only">Upscale-metode</legend>
-              <button
-                type="button"
-                aria-pressed={mode === 'ai'}
-                disabled={isProcessing}
-                onClick={() => setMode('ai')}
-                className={`method-card ${mode === 'ai' ? 'method-card-active' : ''}`}
-              >
+            <div className="method-card method-card-active min-h-0 w-full items-start p-4 text-left">
+              <div className="flex items-center gap-2">
                 <Sparkles className="size-4" />
-                <span>AI-detalje</span>
-                <small>Genskaber fine detaljer</small>
-              </button>
-              <button
-                type="button"
-                aria-pressed={mode === 'precision'}
-                disabled={isProcessing}
-                onClick={() => setMode('precision')}
-                className={`method-card ${mode === 'precision' ? 'method-card-active' : ''}`}
-              >
-                <Layers3 className="size-4" />
-                <span>Skarp lokal</span>
-                <small>Kantskarp uden AI-ændringer</small>
-              </button>
-            </fieldset>
+                <span>Swin2SR real-world</span>
+              </div>
+              <small className="mt-1">Ikke-generativ · PSNR-fokuseret · 4× native</small>
+            </div>
+            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground/75">
+              Modellen rekonstruerer opløsning fra de eksisterende pixels. Ingen prompt, ingen ny komposition og ingen OpenRouter-billedgenerator.
+            </p>
           </section>
 
           <section className="panel p-4">
@@ -503,25 +320,12 @@ export default function Home() {
             </p>
 
             <div className="mt-5 border-t border-white/8 pt-4">
-              <div className="mb-3 flex items-center justify-between">
-                <label htmlFor="strength" className="text-xs font-medium text-muted-foreground">Detaljestyrke</label>
-                <span className="font-mono text-xs text-accent">{strength}%</span>
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-accent" />
+                <p className="text-[11px] leading-relaxed text-muted-foreground/75">
+                  Skarpheden bestemmes af den trænede SR-model i fuld FP32-præcision — ikke af et kunstigt skarphedsfilter.
+                </p>
               </div>
-              <Slider
-                id="strength"
-                min={20}
-                max={100}
-                step={1}
-                value={[strength]}
-                disabled={isProcessing}
-                onValueChange={(value) => setStrength(Number(value))}
-                className="[&_[data-slot=slider-range]]:bg-accent [&_[data-slot=slider-thumb]]:border-accent [&_[data-slot=slider-thumb]]:bg-accent"
-              />
-              <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground/70">
-                {mode === 'ai'
-                  ? 'Lavere styrke prioriterer originalen. Højere styrke beder AI om mere rekonstruktion.'
-                  : 'Styrer den lokale kantforstærkning før opskalering. Højere er skarpere, men kan fremhæve støj.'}
-              </p>
             </div>
           </section>
 
@@ -607,9 +411,7 @@ export default function Home() {
                   </ProgressTrack>
                 </Progress>
                 <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground">
-                  {mode === 'ai' && apiStatus?.configured
-                    ? 'AI-modellen bevarer motiv, ansigter, tekst og komposition, mens manglende detaljer rekonstrueres.'
-                    : 'Billedet skaleres i flere præcise trin for at minimere sløring og bevare kompositionen.'}
+                  Første kørsel henter modellen til browserens cache. Derefter behandles billedet lokalt i overlappende felter, så motiv og kanter hænger præcist sammen.
                 </p>
               </div>
             ) : result ? (
@@ -702,10 +504,8 @@ export default function Home() {
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium">{result.width} × {result.height} · PNG · {formatBytes(result.blob.size)}</p>
                     <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                      {result.method === 'ai' ? result.model || 'AI-detail' : 'Skarp lokal motor'} · {result.duration.toFixed(1)} sek.
-                      {typeof result.cost === 'number' ? ` · $${result.cost.toFixed(4)}` : ''}
+                      {result.model} · {result.backend} · FP32 · {result.duration.toFixed(1)} sek.
                     </p>
-                    {result.note && <p className="mt-1 text-[10px] text-amber-300/80">{result.note}</p>}
                   </div>
                 </div>
               ) : image ? (
@@ -766,21 +566,21 @@ export default function Home() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="eyebrow">Sådan virker Pixelværk</p>
-                <h2 id="technique-title" className="mt-2 text-xl font-semibold">To motorer, ét præcist output</h2>
+                <h2 id="technique-title" className="mt-2 text-xl font-semibold">Super-resolution uden billedgenerering</h2>
               </div>
               <button type="button" aria-label="Luk" onClick={() => setShowInfo(false)} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-white/5 hover:text-white"><X className="size-4" /></button>
             </div>
             <div className="mt-6 grid gap-3">
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-accent" /> AI-detalje</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">OpenRouter sender billedet til en image-editing-model med en streng bevaringsinstruks. Resultatet låses derefter til den valgte størrelse fra 2× til 32×.</p>
+                <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-accent" /> Swin2SR real-world</div>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">En dedikeret image-super-resolution-model analyserer farver, kanter og lokale strukturer direkte i originalens pixels. PSNR-varianten prioriterer lighed med kilden frem for kreative detaljer.</p>
               </div>
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold"><Layers3 className="size-4 text-sky-300" /> Skarp lokal</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Kanter forstærkes på originalen før én højkvalitets-opskalering. Det undgår den gentagne udglatning, der gjorde den tidligere version blød, og ændrer ikke motivet.</p>
+                <div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-sky-300" /> Præcis pipeline</div>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Modellen arbejder i overlappende felter i fuld FP32-præcision. Den native 4×-rekonstruktion låses derefter til den valgte størrelse, mens originalens alfakanal bevares.</p>
               </div>
             </div>
-            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">AI kan rekonstruere troværdige detaljer, men kan ikke kende information, der aldrig fandtes i originalen. Brug lokal tilstand til dokumenter, logoer og motiver, der ikke må ændres. 16× og 32× er kun mulige for små originaler på grund af browserens hukommelsesgrænser.</p>
+            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">Der sendes ingen prompt, og appen laver ikke et nyt billede. Ved 8×, 16× og 32× foretages den ægte detaljerekonstruktion ved modellens native 4×; resten er deterministisk størrelsestilpasning. Første kørsel henter modellen, mens senere kørsel normalt bruger browserens cache.</p>
           </dialog>
         </div>
       )}
