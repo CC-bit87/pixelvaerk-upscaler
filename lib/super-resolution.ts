@@ -9,6 +9,7 @@ export type SuperResolutionResult = {
   blob: Blob;
   backend: 'WebGPU' | 'WASM';
   model: string;
+  passes: 1 | 2;
 };
 
 type RawImageResult = {
@@ -113,17 +114,9 @@ async function loadEngine(
   return enginePromise;
 }
 
-function makeAlphaMask(source: HTMLCanvasElement, width: number, height: number) {
-  const mask = createCanvas(width, height);
-  const context = getContext(mask);
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(source, 0, 0, width, height);
-  return mask;
-}
-
 function resizePrecisely(source: CanvasImageSource, sourceWidth: number, sourceHeight: number, width: number, height: number) {
   if (sourceWidth === width && sourceHeight === height) {
+    if (source instanceof HTMLCanvasElement) return source;
     const exact = createCanvas(width, height);
     getContext(exact).drawImage(source, 0, 0);
     return exact;
@@ -159,6 +152,9 @@ async function nativeFourTimesPass(
   source: HTMLCanvasElement,
   upscaler: Upscaler,
   onProgress: (progress: SuperResolutionProgress) => void,
+  progressStart: number,
+  progressEnd: number,
+  stageLabel: string,
 ) {
   const output = createCanvas(source.width * NATIVE_SCALE, source.height * NATIVE_SCALE);
   const outputContext = getContext(output);
@@ -218,8 +214,8 @@ async function nativeFourTimesPass(
 
       completedTiles += 1;
       onProgress({
-        value: 30 + Math.round((completedTiles / totalTiles) * 58),
-        stage: `Reconstructing sharp details · tile ${completedTiles}/${totalTiles}`,
+        value: progressStart + Math.round((completedTiles / totalTiles) * (progressEnd - progressStart)),
+        stage: `${stageLabel} · tile ${completedTiles}/${totalTiles}`,
       });
       await nextFrame();
     }
@@ -243,15 +239,50 @@ export async function runSuperResolution(
   let { upscaler, backend } = await loadEngine(onProgress);
   onProgress({ value: 29, stage: `Swin2SR is ready on ${backend}` });
 
+  const requestedScale = Math.max(
+    targetWidth / sourceCanvas.width,
+    targetHeight / sourceCanvas.height,
+  );
+  const passes: 1 | 2 = requestedScale >= 16 ? 2 : 1;
+
+  const reconstruct = async (activeUpscaler: Upscaler) => {
+    let output = await nativeFourTimesPass(
+      sourceCanvas,
+      activeUpscaler,
+      onProgress,
+      30,
+      passes === 2 ? 53 : 88,
+      passes === 2 ? 'First AI reconstruction pass' : 'Reconstructing sharp details',
+    );
+
+    if (passes === 2) {
+      onProgress({ value: 55, stage: 'Preparing the deep-resolution pass' });
+      const firstPass = output;
+      output = await nativeFourTimesPass(
+        firstPass,
+        activeUpscaler,
+        onProgress,
+        56,
+        88,
+        'Second AI reconstruction pass',
+      );
+      // Release the first pass backing store before the final export canvas is allocated.
+      firstPass.width = 1;
+      firstPass.height = 1;
+    }
+
+    return output;
+  };
+
   let nativeOutput: HTMLCanvasElement;
   try {
-    nativeOutput = await nativeFourTimesPass(sourceCanvas, upscaler, onProgress);
+    nativeOutput = await reconstruct(upscaler);
   } catch (error) {
     if (backend !== 'WebGPU') throw error;
     onProgress({ value: 12, stage: 'GPU inference failed · continuing on compatible engine' });
     await upscaler.dispose?.().catch(() => undefined);
     ({ upscaler, backend } = await loadEngine(onProgress, true));
-    nativeOutput = await nativeFourTimesPass(sourceCanvas, upscaler, onProgress);
+    nativeOutput = await reconstruct(upscaler);
   }
   onProgress({ value: 91, stage: 'Locking the selected output size' });
   const exactOutput = resizePrecisely(
@@ -263,10 +294,9 @@ export async function runSuperResolution(
   );
 
   // Preserve the source alpha channel exactly instead of letting the RGB model invent it.
-  const alphaMask = makeAlphaMask(sourceCanvas, targetWidth, targetHeight);
   const exactContext = getContext(exactOutput);
   exactContext.globalCompositeOperation = 'destination-in';
-  exactContext.drawImage(alphaMask, 0, 0);
+  exactContext.drawImage(sourceCanvas, 0, 0, targetWidth, targetHeight);
   exactContext.globalCompositeOperation = 'source-over';
 
   onProgress({ value: 98, stage: 'Exporting lossless PNG' });
@@ -274,5 +304,6 @@ export async function runSuperResolution(
     blob: await canvasToBlob(exactOutput),
     backend,
     model: MODEL_LABEL,
+    passes,
   };
 }

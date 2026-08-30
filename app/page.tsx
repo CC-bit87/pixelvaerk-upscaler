@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ScanLine,
   Sparkles,
+  TriangleAlert,
   UploadCloud,
   WandSparkles,
   X,
@@ -19,6 +20,15 @@ import {
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Progress,
   ProgressIndicator,
@@ -42,9 +52,18 @@ type ResultInfo = {
   model: string;
   backend: 'WebGPU' | 'WASM';
   duration: number;
+  scale: UpscaleScale;
+  passes: 1 | 2;
 };
 
 type UpscaleScale = 2 | 4 | 8 | 16 | 32;
+
+type ScaleNotice = {
+  requestedScale: UpscaleScale;
+  imageWidth: number;
+  imageHeight: number;
+  safeScale?: UpscaleScale;
+};
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_OUTPUT_PIXELS = 64_000_000;
@@ -64,6 +83,19 @@ function isScaleSupported(image: Pick<ImageInfo, 'width' | 'height'>, scale: Ups
 
 function getLargestSupportedScale(image: Pick<ImageInfo, 'width' | 'height'>) {
   return [...SCALE_OPTIONS].reverse().find((value) => isScaleSupported(image, value));
+}
+
+function getApproximateSquareSourceLimit(scale: UpscaleScale) {
+  return Math.floor(
+    Math.min(
+      MAX_OUTPUT_DIMENSION / scale,
+      Math.sqrt(MAX_OUTPUT_PIXELS) / scale,
+    ),
+  );
+}
+
+function formatMegapixels(width: number, height: number) {
+  return `${((width * height) / 1_000_000).toFixed(1)} MP`;
 }
 
 function formatBytes(bytes: number) {
@@ -92,6 +124,7 @@ export default function Home() {
   const [stage, setStage] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [scaleNotice, setScaleNotice] = useState<ScaleNotice | null>(null);
 
   useEffect(() => {
     return () => {
@@ -130,11 +163,18 @@ export default function Home() {
         if (previous) URL.revokeObjectURL(previous.url);
         return nextImage;
       });
-      setScale((current) =>
-        isScaleSupported(nextImage, current)
-          ? current
-          : getLargestSupportedScale(nextImage) || 2,
-      );
+      if (!isScaleSupported(nextImage, scale)) {
+        const safeScale = getLargestSupportedScale(nextImage);
+        if (scale >= 16) {
+          setScaleNotice({
+            requestedScale: scale,
+            imageWidth: nextImage.width,
+            imageHeight: nextImage.height,
+            safeScale,
+          });
+        }
+        setScale(safeScale || 2);
+      }
       setResult((previous) => {
         if (previous) URL.revokeObjectURL(previous.url);
         return null;
@@ -145,7 +185,29 @@ export default function Home() {
       setError('The image could not be read. Try another file.');
     };
     preview.src = url;
-  }, []);
+  }, [scale]);
+
+  const selectScale = (nextScale: UpscaleScale) => {
+    if (image && !isScaleSupported(image, nextScale)) {
+      setScaleNotice({
+        requestedScale: nextScale,
+        imageWidth: image.width,
+        imageHeight: image.height,
+        safeScale: getLargestSupportedScale(image),
+      });
+      return;
+    }
+
+    setScaleNotice(null);
+    if (nextScale === scale) return;
+    setScale(nextScale);
+    setProgress(0);
+    setStage('');
+    setResult((previous) => {
+      if (previous) URL.revokeObjectURL(previous.url);
+      return null;
+    });
+  };
 
   const clearAll = () => {
     setImage(null);
@@ -153,6 +215,7 @@ export default function Home() {
     setError('');
     setProgress(0);
     setCompare(50);
+    setScaleNotice(null);
     if (inputRef.current) inputRef.current.value = '';
   };
 
@@ -161,12 +224,12 @@ export default function Home() {
     const targetWidth = image.width * scale;
     const targetHeight = image.height * scale;
     if (!isScaleSupported(image, scale)) {
-      const largestScale = getLargestSupportedScale(image);
-      setError(
-        largestScale
-          ? `${scale}× would exceed the browser's safe limit of ${MAX_OUTPUT_DIMENSION}px or 64 megapixels. The highest safe option for this image is ${largestScale}×.`
-          : 'The original is too large for safe browser processing. Use a smaller source image.',
-      );
+      setScaleNotice({
+        requestedScale: scale,
+        imageWidth: image.width,
+        imageHeight: image.height,
+        safeScale: getLargestSupportedScale(image),
+      });
       return;
     }
 
@@ -203,6 +266,8 @@ export default function Home() {
         model: enhanced.model,
         backend: enhanced.backend,
         duration: (performance.now() - startedAt) / 1000,
+        scale,
+        passes: enhanced.passes,
       });
     } catch (processingError) {
       setProgress(0);
@@ -222,7 +287,7 @@ export default function Home() {
     const cleanName = image.file.name.replace(/\.[^.]+$/, '');
     const link = document.createElement('a');
     link.href = result.url;
-    link.download = `${cleanName}-pixelvaerk-${scale}x.png`;
+    link.download = `${cleanName}-pixelvaerk-${result.scale}x.png`;
     link.click();
   };
 
@@ -294,28 +359,32 @@ export default function Home() {
                   <button
                     key={value}
                     type="button"
-                    disabled={isProcessing || !supported}
+                    disabled={isProcessing}
                     title={
                       supported
                         ? `${value}× on each axis`
-                        : `Too large for this image (max. ${MAX_OUTPUT_DIMENSION}px / 64 MP)`
+                        : `Needs a smaller source — click for details`
                     }
-                    onClick={() => setScale(value)}
+                    onClick={() => selectScale(value)}
                     className={`rounded-lg border px-3 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-30 ${
                       scale === value
                         ? 'border-accent/60 bg-accent/10 text-white'
+                        : !supported
+                          ? 'border-amber-300/25 bg-amber-300/[0.035] text-amber-100/75 hover:border-amber-300/45 hover:bg-amber-300/[0.06]'
                         : 'border-white/8 bg-black/10 text-muted-foreground hover:border-white/15'
                     }`}
                   >
                     <span className="block text-lg font-semibold">{value}×</span>
-                    <span className="font-mono text-[8px] uppercase tracking-wider">{value * value}× pixels</span>
+                    <span className="font-mono text-[8px] uppercase tracking-wider">
+                      {supported ? `${value * value}× pixels` : 'Check size'}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
             <p className="mt-3 text-[10px] leading-relaxed text-muted-foreground/65">
-              16× and 32× are intended for small originals. Options are disabled automatically if the output would exceed 8192 px or 64 MP.
+              16× and 32× are intended for small originals. If an output would exceed 8192 px or 64 MP, select it to see the exact limit.
             </p>
 
             <div className="mt-5 border-t border-white/8 pt-4">
@@ -442,7 +511,7 @@ export default function Home() {
                     </span>
                   </div>
                   <span className="pointer-events-none absolute left-3 top-3 rounded bg-black/75 px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-white backdrop-blur">Original</span>
-                  <span className="pointer-events-none absolute right-3 top-3 rounded bg-accent px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-black">{scale}× result</span>
+                  <span className="pointer-events-none absolute right-3 top-3 rounded bg-accent px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-black">{result.scale}× result</span>
                   <input
                     type="range"
                     min={0}
@@ -500,7 +569,7 @@ export default function Home() {
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium">{result.width} × {result.height} · PNG · {formatBytes(result.blob.size)}</p>
                     <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                      {result.model} · {result.backend} · FP32 · {result.duration.toFixed(1)} sec.
+                      {result.model} · {result.backend} · FP32 · {result.passes} AI {result.passes === 1 ? 'pass' : 'passes'} · {result.duration.toFixed(1)} sec.
                     </p>
                   </div>
                 </div>
@@ -529,10 +598,10 @@ export default function Home() {
               <Button
                 size="lg"
                 disabled={!image || isProcessing}
-                onClick={result ? downloadResult : processImage}
+                onClick={result?.scale === scale ? downloadResult : processImage}
                 className="h-11 min-w-[190px] rounded-lg bg-accent px-5 text-xs font-bold text-black shadow-[0_0_28px_rgb(184_255_61/14%)] hover:bg-[#c8ff6a]"
               >
-                {result ? (
+                {result?.scale === scale ? (
                   <><ArrowDownToLine className="size-4" /> Download PNG</>
                 ) : image ? (
                   <><Zap className="size-4 fill-current" /> Upscale to {scale}×</>
@@ -573,12 +642,92 @@ export default function Home() {
               </div>
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-sky-300" /> Precision pipeline</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">The model processes overlapping tiles in full FP32 precision. Its native 4× reconstruction is then locked to the selected size while preserving the original alpha channel.</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">The model processes overlapping tiles in full FP32 precision. Outputs at 16× and 32× receive a second reconstruction pass, while the original alpha channel is preserved.</p>
               </div>
             </div>
-            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">No prompt is sent, and the app does not create a new image. At 8×, 16×, and 32×, true detail reconstruction happens at the model&apos;s native 4× scale; the remaining enlargement is deterministic. The first run downloads the model, while later runs normally use the browser cache.</p>
+            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">No prompt is sent, and the app does not create a new composition. A single AI pass powers 2×–8×. At 16× and 32×, the reconstructed 4× result receives a second tiled Swin2SR pass for a true 16× detail stage; 32× then uses a final deterministic 2× enlargement. The first run downloads the model, while later runs normally use the browser cache.</p>
           </dialog>
         </div>
+      )}
+
+      {scaleNotice && (
+        <Dialog open onOpenChange={(open) => !open && setScaleNotice(null)}>
+          <DialogContent className="max-w-xl gap-0 overflow-hidden border border-amber-200/15 bg-[#111411] p-0 text-foreground shadow-[0_32px_100px_rgb(0_0_0/65%)] ring-0">
+            <div className="border-b border-white/8 bg-[linear-gradient(120deg,rgb(251_191_36/0.12),transparent_58%)] px-5 py-5 sm:px-6">
+              <div className="mb-4 flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.2em] text-amber-200/80">
+                <TriangleAlert className="size-3.5" /> Output envelope
+              </div>
+              <DialogHeader className="gap-2 pr-8">
+                <DialogTitle className="text-xl font-semibold leading-tight sm:text-2xl">
+                  {scaleNotice.requestedScale}× needs a smaller original
+                </DialogTitle>
+                <DialogDescription className="max-w-lg text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                  This is a browser memory limit, not a problem with your image. The requested output would be too large to process reliably on this device.
+                </DialogDescription>
+              </DialogHeader>
+            </div>
+
+            <div className="grid gap-4 px-5 py-5 sm:px-6">
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/8 bg-white/8 sm:grid-cols-3">
+                <div className="bg-[#151815] p-3.5">
+                  <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-muted-foreground">Original</p>
+                  <p className="mt-1.5 text-sm font-semibold">{scaleNotice.imageWidth} × {scaleNotice.imageHeight}</p>
+                </div>
+                <div className="bg-[#151815] p-3.5">
+                  <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-muted-foreground">Requested</p>
+                  <p className="mt-1.5 text-sm font-semibold text-amber-100">
+                    {scaleNotice.imageWidth * scaleNotice.requestedScale} × {scaleNotice.imageHeight * scaleNotice.requestedScale}
+                  </p>
+                </div>
+                <div className="col-span-2 bg-[#151815] p-3.5 sm:col-span-1">
+                  <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-muted-foreground">Output load</p>
+                  <p className="mt-1.5 text-sm font-semibold">
+                    {formatMegapixels(
+                      scaleNotice.imageWidth * scaleNotice.requestedScale,
+                      scaleNotice.imageHeight * scaleNotice.requestedScale,
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {scaleNotice.requestedScale >= 16 && (
+                <div className="rounded-lg border border-accent/15 bg-accent/[0.045] p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <ScanLine className="size-4 text-accent" /> What {scaleNotice.requestedScale}× means
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground sm:text-xs">
+                    Swin2SR runs twice for large outputs, creating a true 16× detail stage from the original. A 16× export uses that reconstruction directly; 32× adds a final deterministic 2× enlargement. For a square image, {scaleNotice.requestedScale}× works up to roughly {getApproximateSquareSourceLimit(scaleNotice.requestedScale)} × {getApproximateSquareSourceLimit(scaleNotice.requestedScale)} px.
+                  </p>
+                </div>
+              )}
+
+              <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+                Pixelværk limits exports to 8192 px per side and 64 megapixels to avoid crashes, blank files, and failed downloads.
+              </p>
+            </div>
+
+            <DialogFooter className="m-0 flex-col-reverse rounded-none border-white/8 bg-white/[0.025] px-5 py-4 sm:flex-row sm:px-6">
+              <DialogClose render={<Button variant="outline" className="border-white/10 bg-transparent" />}>
+                Close
+              </DialogClose>
+              {scaleNotice.safeScale ? (
+                <Button onClick={() => selectScale(scaleNotice.safeScale!)} className="bg-accent font-semibold text-black hover:bg-[#c8ff6a]">
+                  Use {scaleNotice.safeScale}× instead
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => {
+                    setScaleNotice(null);
+                    inputRef.current?.click();
+                  }}
+                  className="bg-accent font-semibold text-black hover:bg-[#c8ff6a]"
+                >
+                  Choose a smaller image
+                </Button>
+              )}
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </main>
   );

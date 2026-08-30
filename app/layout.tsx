@@ -26,11 +26,20 @@ export const metadata: Metadata = {
     description: 'Upscale images from 2× to 32× with non-generative Swin2SR super-resolution.',
     type: 'website',
     locale: 'en_US',
+    images: [
+      {
+        url: 'https://cc-bit87.github.io/pixelvaerk-upscaler/og.png',
+        width: 1200,
+        height: 630,
+        alt: 'Pixelværk — precision AI image upscaling',
+      },
+    ],
   },
   twitter: {
-    card: 'summary',
+    card: 'summary_large_image',
     title: 'Pixelværk — precision AI image upscaler',
     description: 'Upscale images from 2× to 32× with non-generative Swin2SR super-resolution.',
+    images: ['https://cc-bit87.github.io/pixelvaerk-upscaler/og.png'],
   },
 };
 
