@@ -33,7 +33,7 @@ export async function POST(request: Request) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
     return Response.json(
-      { error: 'AI-funktionen kræver OPENROUTER_API_KEY. Brug præcisionstilstand indtil nøglen er sat.' },
+      { error: 'AI-funktionen kræver OPENROUTER_API_KEY. Brug lokal skarphed indtil nøglen er sat.' },
       { status: 503 },
     );
   }
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
     if (image.size > MAX_FILE_SIZE) {
       return Response.json({ error: 'Billedet må højst fylde 10 MB.' }, { status: 413 });
     }
-    if (![2, 4].includes(scale) || !Number.isFinite(strength)) {
+    if (![2, 4, 8, 16, 32].includes(scale) || !Number.isFinite(strength)) {
       return Response.json({ error: 'Ugyldige upscale-indstillinger.' }, { status: 400 });
     }
 
@@ -126,7 +126,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Pixelværk upscale error', error);
     return Response.json(
-      { error: 'Billedet kunne ikke behandles lige nu. Prøv igen eller brug præcisionstilstand.' },
+      { error: 'Billedet kunne ikke behandles lige nu. Prøv igen eller brug lokal skarphed.' },
       { status: 500 },
     );
   }

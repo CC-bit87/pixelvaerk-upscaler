@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     'Opskalér billeder præcist, genskab fine detaljer med AI, og sammenlign resultatet før download.',
   openGraph: {
     title: 'Pixelværk — præcis AI image upscaler',
-    description: 'Opskalér billeder 2× eller 4× med AI-detalje eller pixelpræcis resampling.',
+    description: 'Opskalér billeder fra 2× til 32× med AI-detalje eller lokal skarphed.',
     type: 'website',
     locale: 'da_DK',
     images: [{ url: '/og.png', width: 1200, height: 630, alt: 'Pixelværk — præcis AI image upscaling' }],
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Pixelværk — præcis AI image upscaler',
-    description: 'Opskalér billeder 2× eller 4× med AI-detalje eller pixelpræcis resampling.',
+    description: 'Opskalér billeder fra 2× til 32× med AI-detalje eller lokal skarphed.',
     images: ['/og.png'],
   },
 };

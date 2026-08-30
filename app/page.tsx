@@ -53,9 +53,28 @@ type ApiStatus = {
   model: string;
 };
 
+type UpscaleScale = 2 | 4 | 8 | 16 | 32;
+
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_OUTPUT_PIXELS = 64_000_000;
+const MAX_OUTPUT_DIMENSION = 8192;
+const MAX_SHARPEN_PIXELS = 16_000_000;
+const SCALE_OPTIONS: readonly UpscaleScale[] = [2, 4, 8, 16, 32];
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+function isScaleSupported(image: Pick<ImageInfo, 'width' | 'height'>, scale: UpscaleScale) {
+  const width = image.width * scale;
+  const height = image.height * scale;
+  return (
+    width <= MAX_OUTPUT_DIMENSION &&
+    height <= MAX_OUTPUT_DIMENSION &&
+    width * height <= MAX_OUTPUT_PIXELS
+  );
+}
+
+function getLargestSupportedScale(image: Pick<ImageInfo, 'width' | 'height'>) {
+  return [...SCALE_OPTIONS].reverse().find((value) => isScaleSupported(image, value));
+}
 
 function formatBytes(bytes: number) {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -89,40 +108,57 @@ async function renderExactSize(
   strength: number,
   onProgress?: (value: number) => void,
 ) {
-  let bitmap = await createImageBitmap(source);
-  let currentWidth = bitmap.width;
-  let currentHeight = bitmap.height;
-  const steps = Math.max(1, Math.ceil(Math.log2(Math.max(width / currentWidth, height / currentHeight))));
+  const bitmap = await createImageBitmap(source);
+  const sourceCanvas = document.createElement('canvas');
+  sourceCanvas.width = bitmap.width;
+  sourceCanvas.height = bitmap.height;
+  const sourceContext = sourceCanvas.getContext('2d', { alpha: true, willReadFrequently: true });
+  if (!sourceContext) throw new Error('Browserens billedmotor kunne ikke startes.');
+  sourceContext.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  onProgress?.(55);
 
-  for (let step = 0; step < steps; step += 1) {
-    const isLast = step === steps - 1;
-    const nextWidth = isLast ? width : Math.min(width, currentWidth * 2);
-    const nextHeight = isLast ? height : Math.min(height, currentHeight * 2);
-    const canvas = document.createElement('canvas');
-    canvas.width = nextWidth;
-    canvas.height = nextHeight;
-    const context = canvas.getContext('2d', { alpha: true });
-    if (!context) throw new Error('Browserens billedmotor kunne ikke startes.');
+  const sourcePixels = sourceCanvas.width * sourceCanvas.height;
+  if (sourcePixels <= MAX_SHARPEN_PIXELS && sourceCanvas.width > 2 && sourceCanvas.height > 2) {
+    const imageData = sourceContext.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
+    const original = new Uint8ClampedArray(imageData.data);
+    const output = imageData.data;
+    const rowStride = sourceCanvas.width * 4;
+    const amount = 0.08 + (Math.min(100, Math.max(0, strength)) / 100) * 0.28;
 
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = 'high';
-    context.filter = `contrast(${1 + strength * 0.00045}) saturate(${1 + strength * 0.00012})`;
-    context.drawImage(bitmap, 0, 0, nextWidth, nextHeight);
-    bitmap.close();
-
-    if (isLast) {
-      onProgress?.(96);
-      return canvasToBlob(canvas);
+    for (let y = 1; y < sourceCanvas.height - 1; y += 1) {
+      for (let x = 1; x < sourceCanvas.width - 1; x += 1) {
+        const index = y * rowStride + x * 4;
+        for (let channel = 0; channel < 3; channel += 1) {
+          const center = original[index + channel];
+          const edge =
+            center * 4 -
+            original[index - 4 + channel] -
+            original[index + 4 + channel] -
+            original[index - rowStride + channel] -
+            original[index + rowStride + channel];
+          output[index + channel] = center + edge * amount;
+        }
+      }
+      if (y % 240 === 0) {
+        onProgress?.(55 + Math.round((y / sourceCanvas.height) * 18));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
     }
-
-    bitmap = await createImageBitmap(canvas);
-    currentWidth = nextWidth;
-    currentHeight = nextHeight;
-    onProgress?.(58 + Math.round(((step + 1) / steps) * 28));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
+    sourceContext.putImageData(imageData, 0, 0);
   }
 
-  throw new Error('Billedet kunne ikke skaleres.');
+  onProgress?.(76);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { alpha: true });
+  if (!context) throw new Error('Browserens billedmotor kunne ikke startes.');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(sourceCanvas, 0, 0, width, height);
+  onProgress?.(96);
+  return canvasToBlob(canvas);
 }
 
 function loadDimensions(url: string) {
@@ -138,7 +174,7 @@ export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [image, setImage] = useState<ImageInfo | null>(null);
   const [result, setResult] = useState<ResultInfo | null>(null);
-  const [scale, setScale] = useState<2 | 4>(4);
+  const [scale, setScale] = useState<UpscaleScale>(4);
   const [mode, setMode] = useState<'precision' | 'ai'>('ai');
   const [strength, setStrength] = useState(62);
   const [compare, setCompare] = useState(50);
@@ -184,10 +220,21 @@ export default function Home() {
     const url = URL.createObjectURL(file);
     const preview = new Image();
     preview.onload = () => {
+      const nextImage = {
+        file,
+        url,
+        width: preview.naturalWidth,
+        height: preview.naturalHeight,
+      };
       setImage((previous) => {
         if (previous) URL.revokeObjectURL(previous.url);
-        return { file, url, width: preview.naturalWidth, height: preview.naturalHeight };
+        return nextImage;
       });
+      setScale((current) =>
+        isScaleSupported(nextImage, current)
+          ? current
+          : getLargestSupportedScale(nextImage) || 2,
+      );
       setResult((previous) => {
         if (previous) URL.revokeObjectURL(previous.url);
         return null;
@@ -213,9 +260,12 @@ export default function Home() {
     if (!image || isProcessing) return;
     const targetWidth = image.width * scale;
     const targetHeight = image.height * scale;
-    if (targetWidth * targetHeight > MAX_OUTPUT_PIXELS) {
+    if (!isScaleSupported(image, scale)) {
+      const largestScale = getLargestSupportedScale(image);
       setError(
-        `Det valgte output er for stort til sikker browserbehandling. Vælg ${scale === 4 ? '2×' : 'et mindre billede'}.`,
+        largestScale
+          ? `${scale}× ville overstige browserens sikre grænse på ${MAX_OUTPUT_DIMENSION}px eller 64 megapixels. Højeste sikre valg til dette billede er ${largestScale}×.`
+          : 'Originalen er for stor til sikker browserbehandling. Brug et mindre kildebillede.',
       );
       return;
     }
@@ -276,9 +326,9 @@ export default function Home() {
         } catch (aiError) {
           if (simulatedProgress) clearInterval(simulatedProgress);
           outputMethod = 'precision';
-          note = `${aiError instanceof Error ? aiError.message : 'AI-tjenesten svarede ikke.'} Præcisionsmotoren færdiggjorde billedet i stedet.`;
+          note = `${aiError instanceof Error ? aiError.message : 'AI-tjenesten svarede ikke.'} Den lokale skarphedsmotor færdiggjorde billedet i stedet.`;
           setProgress(48);
-          setStage('Skifter sikkert til præcisionsmotoren');
+          setStage('Skifter sikkert til lokal skarphed');
           outputBlob = await renderExactSize(
             image.file,
             targetWidth,
@@ -290,10 +340,10 @@ export default function Home() {
       } else {
         if (mode === 'ai') {
           outputMethod = 'precision';
-          note = 'OpenRouter-nøglen er ikke sat endnu, så præcisionsmotoren blev brugt.';
+          note = 'OpenRouter-nøglen er ikke sat endnu, så den lokale skarphedsmotor blev brugt.';
         }
         setProgress(42);
-        setStage('Opskalerer med flertrins-resampling');
+        setStage('Forstærker kanter og skalerer præcist');
         outputBlob = await renderExactSize(image.file, targetWidth, targetHeight, strength, setProgress);
       }
 
@@ -362,7 +412,7 @@ export default function Home() {
                 ? 'Kontrollerer AI'
                 : apiStatus.configured
                   ? 'OpenRouter klar'
-                  : 'Præcisionsmotor klar'}
+                  : 'Lokal skarphed klar'}
             </span>
             <Button
               variant="ghost"
@@ -409,8 +459,8 @@ export default function Home() {
                 className={`method-card ${mode === 'precision' ? 'method-card-active' : ''}`}
               >
                 <Layers3 className="size-4" />
-                <span>Præcision</span>
-                <small>Bevarer kompositionen</small>
+                <span>Skarp lokal</span>
+                <small>Kantskarp uden AI-ændringer</small>
               </button>
             </fieldset>
           </section>
@@ -421,24 +471,36 @@ export default function Home() {
               <h2 className="mt-1 text-sm font-semibold">Opløsning</h2>
             </div>
 
-            <div className="flex gap-2">
-              {([2, 4] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  disabled={isProcessing}
-                  onClick={() => setScale(value)}
-                  className={`flex-1 rounded-lg border px-3 py-3 text-left transition disabled:opacity-50 ${
-                    scale === value
-                      ? 'border-accent/60 bg-accent/10 text-white'
-                      : 'border-white/8 bg-black/10 text-muted-foreground hover:border-white/15'
-                  }`}
-                >
-                  <span className="block text-lg font-semibold">{value}×</span>
-                  <span className="font-mono text-[9px] uppercase tracking-wider">{value * value}× pixels</span>
-                </button>
-              ))}
+            <div className="grid grid-cols-3 gap-2">
+              {SCALE_OPTIONS.map((value) => {
+                const supported = !image || isScaleSupported(image, value);
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={isProcessing || !supported}
+                    title={
+                      supported
+                        ? `${value}× på hver led`
+                        : `For stort til dette billede (maks. ${MAX_OUTPUT_DIMENSION}px / 64 MP)`
+                    }
+                    onClick={() => setScale(value)}
+                    className={`rounded-lg border px-3 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-30 ${
+                      scale === value
+                        ? 'border-accent/60 bg-accent/10 text-white'
+                        : 'border-white/8 bg-black/10 text-muted-foreground hover:border-white/15'
+                    }`}
+                  >
+                    <span className="block text-lg font-semibold">{value}×</span>
+                    <span className="font-mono text-[8px] uppercase tracking-wider">{value * value}× pixels</span>
+                  </button>
+                );
+              })}
             </div>
+
+            <p className="mt-3 text-[10px] leading-relaxed text-muted-foreground/65">
+              16× og 32× er til små originaler. Valg deaktiveres automatisk, hvis output ville overstige 8192 px eller 64 MP.
+            </p>
 
             <div className="mt-5 border-t border-white/8 pt-4">
               <div className="mb-3 flex items-center justify-between">
@@ -456,7 +518,9 @@ export default function Home() {
                 className="[&_[data-slot=slider-range]]:bg-accent [&_[data-slot=slider-thumb]]:border-accent [&_[data-slot=slider-thumb]]:bg-accent"
               />
               <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground/70">
-                Lavere styrke prioriterer originalens struktur. Højere styrke tydeliggør teksturer.
+                {mode === 'ai'
+                  ? 'Lavere styrke prioriterer originalen. Højere styrke beder AI om mere rekonstruktion.'
+                  : 'Styrer den lokale kantforstærkning før opskalering. Højere er skarpere, men kan fremhæve støj.'}
               </p>
             </div>
           </section>
@@ -638,7 +702,7 @@ export default function Home() {
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium">{result.width} × {result.height} · PNG · {formatBytes(result.blob.size)}</p>
                     <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                      {result.method === 'ai' ? result.model || 'AI-detail' : 'Præcisionsmotor'} · {result.duration.toFixed(1)} sek.
+                      {result.method === 'ai' ? result.model || 'AI-detail' : 'Skarp lokal motor'} · {result.duration.toFixed(1)} sek.
                       {typeof result.cost === 'number' ? ` · $${result.cost.toFixed(4)}` : ''}
                     </p>
                     {result.note && <p className="mt-1 text-[10px] text-amber-300/80">{result.note}</p>}
@@ -709,14 +773,14 @@ export default function Home() {
             <div className="mt-6 grid gap-3">
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-accent" /> AI-detalje</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">OpenRouter sender billedet til en image-editing-model med en streng bevaringsinstruks. Resultatet låses derefter til præcis 2× eller 4× originalens dimensioner.</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">OpenRouter sender billedet til en image-editing-model med en streng bevaringsinstruks. Resultatet låses derefter til den valgte størrelse fra 2× til 32×.</p>
               </div>
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold"><Layers3 className="size-4 text-sky-300" /> Præcision</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Billedet skaleres lokalt i flere trin med browserens højeste resampling-kvalitet. Det ændrer ikke motivet og virker uden API.</p>
+                <div className="flex items-center gap-2 text-sm font-semibold"><Layers3 className="size-4 text-sky-300" /> Skarp lokal</div>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Kanter forstærkes på originalen før én højkvalitets-opskalering. Det undgår den gentagne udglatning, der gjorde den tidligere version blød, og ændrer ikke motivet.</p>
               </div>
             </div>
-            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">AI kan rekonstruere troværdige detaljer, men kan ikke kende information, der aldrig fandtes i originalen. Brug præcisionstilstand til dokumenter, logoer og motiver, der ikke må ændres.</p>
+            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">AI kan rekonstruere troværdige detaljer, men kan ikke kende information, der aldrig fandtes i originalen. Brug lokal tilstand til dokumenter, logoer og motiver, der ikke må ændres. 16× og 32× er kun mulige for små originaler på grund af browserens hukommelsesgrænser.</p>
           </dialog>
         </div>
       )}
