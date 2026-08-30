@@ -18,21 +18,19 @@ export const metadata: Metadata = {
       ? process.env.SITE_URL
       : 'http://localhost:3000',
   ),
-  title: 'Pixelværk — præcis AI image upscaler',
+  title: 'Pixelværk — precision AI image upscaler',
   description:
-    'Opskalér billeder lokalt med ikke-generativ Swin2SR super-resolution, og sammenlign resultatet før download.',
+    'Upscale images locally with non-generative Swin2SR super-resolution and compare the result before downloading.',
   openGraph: {
-    title: 'Pixelværk — præcis AI image upscaler',
-    description: 'Opskalér billeder fra 2× til 32× med ikke-generativ Swin2SR super-resolution.',
+    title: 'Pixelværk — precision AI image upscaler',
+    description: 'Upscale images from 2× to 32× with non-generative Swin2SR super-resolution.',
     type: 'website',
-    locale: 'da_DK',
-    images: [{ url: '/og.png', width: 1200, height: 630, alt: 'Pixelværk — præcis AI image upscaling' }],
+    locale: 'en_US',
   },
   twitter: {
-    card: 'summary_large_image',
-    title: 'Pixelværk — præcis AI image upscaler',
-    description: 'Opskalér billeder fra 2× til 32× med ikke-generativ Swin2SR super-resolution.',
-    images: ['/og.png'],
+    card: 'summary',
+    title: 'Pixelværk — precision AI image upscaler',
+    description: 'Upscale images from 2× to 32× with non-generative Swin2SR super-resolution.',
   },
 };
 
@@ -42,7 +40,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="da" className="dark">
+    <html lang="en" className="dark">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
         {children}
       </body>

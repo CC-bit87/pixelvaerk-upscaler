@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import NextImage from 'next/image';
 import {
   ArrowDownToLine,
   ArrowLeftRight,
@@ -76,7 +75,7 @@ function loadDimensions(url: string) {
   return new Promise<{ width: number; height: number }>((resolve, reject) => {
     const preview = new Image();
     preview.onload = () => resolve({ width: preview.naturalWidth, height: preview.naturalHeight });
-    preview.onerror = () => reject(new Error('Billedet kunne ikke læses.'));
+    preview.onerror = () => reject(new Error('The image could not be read.'));
     preview.src = url;
   });
 }
@@ -110,11 +109,11 @@ export default function Home() {
     setError('');
     if (!file) return;
     if (!ACCEPTED_TYPES.includes(file.type)) {
-      setError('Vælg et JPG-, PNG- eller WebP-billede.');
+      setError('Choose a JPG, PNG, or WebP image.');
       return;
     }
     if (file.size > MAX_FILE_SIZE) {
-      setError('Billedet må højst fylde 10 MB.');
+      setError('The image must be no larger than 10 MB.');
       return;
     }
 
@@ -143,7 +142,7 @@ export default function Home() {
     };
     preview.onerror = () => {
       URL.revokeObjectURL(url);
-      setError('Billedet kunne ikke læses. Prøv en anden fil.');
+      setError('The image could not be read. Try another file.');
     };
     preview.src = url;
   }, []);
@@ -165,8 +164,8 @@ export default function Home() {
       const largestScale = getLargestSupportedScale(image);
       setError(
         largestScale
-          ? `${scale}× ville overstige browserens sikre grænse på ${MAX_OUTPUT_DIMENSION}px eller 64 megapixels. Højeste sikre valg til dette billede er ${largestScale}×.`
-          : 'Originalen er for stor til sikker browserbehandling. Brug et mindre kildebillede.',
+          ? `${scale}× would exceed the browser's safe limit of ${MAX_OUTPUT_DIMENSION}px or 64 megapixels. The highest safe option for this image is ${largestScale}×.`
+          : 'The original is too large for safe browser processing. Use a smaller source image.',
       );
       return;
     }
@@ -179,7 +178,7 @@ export default function Home() {
       return null;
     });
     setProgress(10);
-    setStage('Læser originalens struktur');
+    setStage('Reading the original structure');
 
     try {
       const enhanced = await runSuperResolution(
@@ -195,7 +194,7 @@ export default function Home() {
       const url = URL.createObjectURL(enhanced.blob);
       const dimensions = await loadDimensions(url);
       setProgress(100);
-      setStage('Færdig');
+      setStage('Complete');
       setResult({
         blob: enhanced.blob,
         url,
@@ -211,7 +210,7 @@ export default function Home() {
       setError(
         processingError instanceof Error
           ? processingError.message
-          : 'Der opstod en fejl under billedbehandlingen.',
+          : 'An error occurred while processing the image.',
       );
     } finally {
       setIsProcessing(false);
@@ -244,7 +243,7 @@ export default function Home() {
           <div className="flex items-center gap-2">
             <span className="hidden items-center gap-2 rounded-full border border-white/8 bg-white/[0.035] px-3 py-1.5 text-xs text-muted-foreground sm:flex">
               <span className="size-1.5 rounded-full bg-accent shadow-[0_0_9px_rgb(184_255_61/70%)]" />
-              True SR · lokal behandling
+              True SR · local processing
             </span>
             <Button
               variant="ghost"
@@ -253,7 +252,7 @@ export default function Home() {
               className="h-9 rounded-lg px-3 text-xs text-muted-foreground hover:bg-white/5 hover:text-white"
             >
               <Info className="size-3.5" />
-              Om teknikken
+              How it works
             </Button>
           </div>
         </div>
@@ -265,7 +264,7 @@ export default function Home() {
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
                 <p className="eyebrow">01 / Motor</p>
-                <h2 className="mt-1 text-sm font-semibold">Ægte super-resolution</h2>
+                <h2 className="mt-1 text-sm font-semibold">True super-resolution</h2>
               </div>
               <Sparkles className="mt-0.5 size-4 text-accent" />
             </div>
@@ -275,17 +274,17 @@ export default function Home() {
                 <Sparkles className="size-4" />
                 <span>Swin2SR real-world</span>
               </div>
-              <small className="mt-1">Ikke-generativ · PSNR-fokuseret · 4× native</small>
+              <small className="mt-1">Non-generative · PSNR-focused · native 4×</small>
             </div>
             <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground/75">
-              Modellen rekonstruerer opløsning fra de eksisterende pixels. Ingen prompt, ingen ny komposition og ingen OpenRouter-billedgenerator.
+              The model reconstructs resolution from the existing pixels. No prompt, no new composition, and no OpenRouter image generator.
             </p>
           </section>
 
           <section className="panel p-4">
             <div className="mb-4">
               <p className="eyebrow">02 / Output</p>
-              <h2 className="mt-1 text-sm font-semibold">Opløsning</h2>
+              <h2 className="mt-1 text-sm font-semibold">Resolution</h2>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -298,8 +297,8 @@ export default function Home() {
                     disabled={isProcessing || !supported}
                     title={
                       supported
-                        ? `${value}× på hver led`
-                        : `For stort til dette billede (maks. ${MAX_OUTPUT_DIMENSION}px / 64 MP)`
+                        ? `${value}× on each axis`
+                        : `Too large for this image (max. ${MAX_OUTPUT_DIMENSION}px / 64 MP)`
                     }
                     onClick={() => setScale(value)}
                     className={`rounded-lg border px-3 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-30 ${
@@ -316,14 +315,14 @@ export default function Home() {
             </div>
 
             <p className="mt-3 text-[10px] leading-relaxed text-muted-foreground/65">
-              16× og 32× er til små originaler. Valg deaktiveres automatisk, hvis output ville overstige 8192 px eller 64 MP.
+              16× and 32× are intended for small originals. Options are disabled automatically if the output would exceed 8192 px or 64 MP.
             </p>
 
             <div className="mt-5 border-t border-white/8 pt-4">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-accent" />
                 <p className="text-[11px] leading-relaxed text-muted-foreground/75">
-                  Skarpheden bestemmes af den trænede SR-model i fuld FP32-præcision — ikke af et kunstigt skarphedsfilter.
+                  Sharpness comes from the trained SR model in full FP32 precision — not from an artificial sharpening filter.
                 </p>
               </div>
             </div>
@@ -335,8 +334,8 @@ export default function Home() {
                 <Check className="size-4" />
               </div>
               <div>
-                <p className="text-xs font-medium">Privat behandling</p>
-                <p className="mt-0.5 text-[10px] text-muted-foreground">Ingen billeder gemmes i appen</p>
+                <p className="text-xs font-medium">Private processing</p>
+                <p className="mt-0.5 text-[10px] text-muted-foreground">Images are never stored by the app</p>
               </div>
             </div>
           </section>
@@ -345,7 +344,7 @@ export default function Home() {
         <section className="order-1 min-h-[630px] overflow-hidden rounded-xl border border-white/8 bg-[#0b0d0c] shadow-[0_28px_80px_rgb(0_0_0/28%)] lg:order-2">
           <div className="flex h-12 items-center justify-between border-b border-white/8 px-4">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">Arbejdsflade</span>
+              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">Workspace</span>
               {image && (
                 <span className="hidden rounded bg-white/5 px-2 py-1 font-mono text-[9px] text-muted-foreground sm:inline">
                   {image.width} × {image.height} → {image.width * scale} × {image.height * scale}
@@ -354,7 +353,7 @@ export default function Home() {
             </div>
             {result && (
               <span className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider text-accent">
-                <CheckCircle2 className="size-3.5" /> Færdig
+                <CheckCircle2 className="size-3.5" /> Complete
               </span>
             )}
           </div>
@@ -387,9 +386,9 @@ export default function Home() {
                   <UploadCloud className="size-6" />
                   <span className="absolute -right-2 -top-2 grid size-6 place-items-center rounded-md bg-accent font-mono text-[9px] font-bold text-black">+</span>
                 </span>
-                <span className="text-xl font-semibold tracking-tight sm:text-2xl">Slip et billede her</span>
-                <span className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">eller klik for at vælge en fil fra din computer</span>
-                <span className="mt-6 font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground/60">JPG · PNG · WebP · maks. 10 MB</span>
+                <span className="text-xl font-semibold tracking-tight sm:text-2xl">Drop an image here</span>
+                <span className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">or click to choose a file from your computer</span>
+                <span className="mt-6 font-mono text-[9px] uppercase tracking-[0.16em] text-muted-foreground/60">JPG · PNG · WebP · max. 10 MB</span>
               </button>
             ) : isProcessing ? (
               <div className="relative z-10 w-full max-w-lg border border-white/10 bg-[#101311]/95 p-6 shadow-2xl sm:p-8">
@@ -399,19 +398,19 @@ export default function Home() {
                     <span className="absolute inset-0 animate-ping rounded-xl border border-accent/20" />
                   </div>
                   <div>
-                    <p className="eyebrow">Pixelværk behandler</p>
+                    <p className="eyebrow">Pixelværk is processing</p>
                     <h2 className="mt-1 text-lg font-semibold">{stage}</h2>
                   </div>
                 </div>
                 <Progress value={progress} className="gap-2">
-                  <ProgressLabel className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Fremskridt</ProgressLabel>
+                  <ProgressLabel className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">Progress</ProgressLabel>
                   <output className="ml-auto font-mono text-[10px] tabular-nums text-accent">{progress}%</output>
                   <ProgressTrack className="col-span-2 h-1.5 bg-white/8">
                     <ProgressIndicator className="bg-accent shadow-[0_0_12px_rgb(184_255_61/60%)]" />
                   </ProgressTrack>
                 </Progress>
                 <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground">
-                  Første kørsel henter modellen til browserens cache. Derefter behandles billedet lokalt i overlappende felter, så motiv og kanter hænger præcist sammen.
+                  The first run downloads the model to your browser cache. The image is then processed locally in overlapping tiles to keep subjects and edges aligned.
                 </p>
               </div>
             ) : result ? (
@@ -423,21 +422,18 @@ export default function Home() {
                     width: `min(100%, ${454 * (result.width / result.height)}px)`,
                   }}
                 >
-                  <NextImage
+                  {/* Blob URLs are generated locally and must remain compatible with the static Vite build. */}
+                  {/* oxlint-disable-next-line next/no-img-element */}
+                  <img
                     src={result.url}
-                    alt="Opskaleret resultat"
-                    fill
-                    unoptimized
-                    sizes="(min-width: 1024px) 70vw, 100vw"
-                    className="object-contain"
+                    alt="Upscaled result"
+                    className="absolute inset-0 size-full object-contain"
                   />
-                  <NextImage
+                  {/* oxlint-disable-next-line next/no-img-element */}
+                  <img
                     src={image.url}
-                    alt="Originalbillede"
-                    fill
-                    unoptimized
-                    sizes="(min-width: 1024px) 70vw, 100vw"
-                    className="object-contain"
+                    alt="Original"
+                    className="absolute inset-0 size-full object-contain"
                     style={{ clipPath: `inset(0 ${100 - compare}% 0 0)` }}
                   />
                   <div className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white shadow-[0_0_0_1px_rgb(0_0_0/30%),0_0_16px_rgb(255_255_255/25%)]" style={{ left: `${compare}%` }}>
@@ -446,36 +442,36 @@ export default function Home() {
                     </span>
                   </div>
                   <span className="pointer-events-none absolute left-3 top-3 rounded bg-black/75 px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-white backdrop-blur">Original</span>
-                  <span className="pointer-events-none absolute right-3 top-3 rounded bg-accent px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-black">{scale}× resultat</span>
+                  <span className="pointer-events-none absolute right-3 top-3 rounded bg-accent px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-black">{scale}× result</span>
                   <input
                     type="range"
                     min={0}
                     max={100}
                     value={compare}
                     onChange={(event) => setCompare(Number(event.target.value))}
-                    aria-label="Sammenlign original og resultat"
+                    aria-label="Compare original and result"
                     className="absolute inset-0 z-20 size-full cursor-ew-resize opacity-0"
                   />
                 </div>
                 <p className="flex items-center gap-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
-                  <ArrowLeftRight className="size-3" /> Træk for at sammenligne
+                  <ArrowLeftRight className="size-3" /> Drag to compare
                 </p>
               </div>
             ) : (
               <div className="relative z-10 flex h-full w-full items-center justify-center">
                 <div className="relative max-h-[470px] max-w-full overflow-hidden border border-white/10 bg-black shadow-2xl">
-                  <NextImage
+                  {/* oxlint-disable-next-line next/no-img-element */}
+                  <img
                     src={image.url}
-                    alt="Valgt originalbillede"
+                    alt="Selected original"
                     width={image.width}
                     height={image.height}
-                    unoptimized
                     className="max-h-[470px] max-w-full object-contain"
                   />
                   <div className="absolute left-3 top-3 rounded bg-black/70 px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-white backdrop-blur">Original</div>
                   <button
                     type="button"
-                    aria-label="Fjern billede"
+                    aria-label="Remove image"
                     onClick={clearAll}
                     className="absolute right-3 top-3 grid size-8 place-items-center rounded-lg bg-black/70 text-white backdrop-blur transition hover:bg-white hover:text-black"
                   >
@@ -504,7 +500,7 @@ export default function Home() {
                   <div className="min-w-0">
                     <p className="truncate text-xs font-medium">{result.width} × {result.height} · PNG · {formatBytes(result.blob.size)}</p>
                     <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                      {result.model} · {result.backend} · FP32 · {result.duration.toFixed(1)} sek.
+                      {result.model} · {result.backend} · FP32 · {result.duration.toFixed(1)} sec.
                     </p>
                   </div>
                 </div>
@@ -518,8 +514,8 @@ export default function Home() {
                 </div>
               ) : (
                 <div>
-                  <p className="text-xs font-medium text-muted-foreground">Klar til et billede</p>
-                  <p className="mt-1 text-[10px] text-muted-foreground/55">Originalen overskrives aldrig</p>
+                  <p className="text-xs font-medium text-muted-foreground">Ready for an image</p>
+                  <p className="mt-1 text-[10px] text-muted-foreground/55">The original is never overwritten</p>
                 </div>
               )}
             </div>
@@ -527,7 +523,7 @@ export default function Home() {
             <div className="flex shrink-0 gap-2">
               {result && (
                 <Button variant="outline" size="lg" onClick={clearAll} className="h-11 rounded-lg border-white/10 bg-transparent px-4 text-xs hover:bg-white/5">
-                  <RotateCcw className="size-4" /> Nyt billede
+                  <RotateCcw className="size-4" /> New image
                 </Button>
               )}
               <Button
@@ -539,9 +535,9 @@ export default function Home() {
                 {result ? (
                   <><ArrowDownToLine className="size-4" /> Download PNG</>
                 ) : image ? (
-                  <><Zap className="size-4 fill-current" /> Opskalér til {scale}×</>
+                  <><Zap className="size-4 fill-current" /> Upscale to {scale}×</>
                 ) : (
-                  <><ArrowDownToLine className="size-4" /> Vælg billede først</>
+                  <><ArrowDownToLine className="size-4" /> Choose an image first</>
                 )}
               </Button>
             </div>
@@ -553,7 +549,7 @@ export default function Home() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
           <button
             type="button"
-            aria-label="Luk information om teknikken"
+            aria-label="Close technical information"
             onClick={() => setShowInfo(false)}
             className="absolute inset-0 cursor-default"
           />
@@ -565,22 +561,22 @@ export default function Home() {
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="eyebrow">Sådan virker Pixelværk</p>
-                <h2 id="technique-title" className="mt-2 text-xl font-semibold">Super-resolution uden billedgenerering</h2>
+                <p className="eyebrow">How Pixelværk works</p>
+                <h2 id="technique-title" className="mt-2 text-xl font-semibold">Super-resolution without image generation</h2>
               </div>
-              <button type="button" aria-label="Luk" onClick={() => setShowInfo(false)} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-white/5 hover:text-white"><X className="size-4" /></button>
+              <button type="button" aria-label="Close" onClick={() => setShowInfo(false)} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-white/5 hover:text-white"><X className="size-4" /></button>
             </div>
             <div className="mt-6 grid gap-3">
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4 text-accent" /> Swin2SR real-world</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">En dedikeret image-super-resolution-model analyserer farver, kanter og lokale strukturer direkte i originalens pixels. PSNR-varianten prioriterer lighed med kilden frem for kreative detaljer.</p>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">A dedicated image super-resolution model analyzes colors, edges, and local structures directly from the original pixels. The PSNR variant prioritizes source fidelity over creative details.</p>
               </div>
               <div className="rounded-lg border border-white/8 bg-white/[0.025] p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-sky-300" /> Præcis pipeline</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Modellen arbejder i overlappende felter i fuld FP32-præcision. Den native 4×-rekonstruktion låses derefter til den valgte størrelse, mens originalens alfakanal bevares.</p>
+                <div className="flex items-center gap-2 text-sm font-semibold"><CheckCircle2 className="size-4 text-sky-300" /> Precision pipeline</div>
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">The model processes overlapping tiles in full FP32 precision. Its native 4× reconstruction is then locked to the selected size while preserving the original alpha channel.</p>
               </div>
             </div>
-            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">Der sendes ingen prompt, og appen laver ikke et nyt billede. Ved 8×, 16× og 32× foretages den ægte detaljerekonstruktion ved modellens native 4×; resten er deterministisk størrelsestilpasning. Første kørsel henter modellen, mens senere kørsel normalt bruger browserens cache.</p>
+            <p className="mt-5 text-[11px] leading-relaxed text-muted-foreground/75">No prompt is sent, and the app does not create a new image. At 8×, 16×, and 32×, true detail reconstruction happens at the model&apos;s native 4× scale; the remaining enlargement is deterministic. The first run downloads the model, while later runs normally use the browser cache.</p>
           </dialog>
         </div>
       )}

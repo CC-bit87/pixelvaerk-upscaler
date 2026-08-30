@@ -41,7 +41,7 @@ function getContext(canvas: HTMLCanvasElement, readFrequently = false) {
     alpha: true,
     willReadFrequently: readFrequently,
   });
-  if (!context) throw new Error('Browserens billedmotor kunne ikke startes.');
+  if (!context) throw new Error('The browser image engine could not start.');
   return context;
 }
 
@@ -49,7 +49,7 @@ function canvasToBlob(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
-      else reject(new Error('Billedet kunne ikke eksporteres.'));
+      else reject(new Error('The image could not be exported.'));
     }, 'image/png');
   });
 }
@@ -77,10 +77,10 @@ async function loadEngine(
         reportedDownload = Math.max(reportedDownload, Math.round(event.progress));
         onProgress({
           value: 7 + Math.round(reportedDownload * 0.2),
-          stage: `Henter super-resolution-model · ${reportedDownload}%`,
+          stage: `Downloading super-resolution model · ${reportedDownload}%`,
         });
       } else if (reportedDownload === 0) {
-        onProgress({ value: 6, stage: 'Forbereder super-resolution-model' });
+        onProgress({ value: 6, stage: 'Preparing super-resolution model' });
       }
     };
 
@@ -95,7 +95,7 @@ async function loadEngine(
         })) as unknown as Upscaler;
         return { upscaler, backend: 'WebGPU' as const };
       } catch {
-        onProgress({ value: 8, stage: 'GPU kunne ikke starte · skifter til kompatibel motor' });
+        onProgress({ value: 8, stage: 'GPU could not start · switching to compatible engine' });
       }
     }
 
@@ -198,7 +198,7 @@ async function nativeFourTimesPass(
 
       const inferenceResult = await upscaler(tile);
       const enhanced = Array.isArray(inferenceResult) ? inferenceResult[0] : inferenceResult;
-      if (!enhanced) throw new Error('Super-resolution-modellen returnerede ikke et billede.');
+      if (!enhanced) throw new Error('The super-resolution model did not return an image.');
 
       const cropX = (coreX - sourceX) * NATIVE_SCALE;
       const cropY = (coreY - sourceY) * NATIVE_SCALE;
@@ -219,7 +219,7 @@ async function nativeFourTimesPass(
       completedTiles += 1;
       onProgress({
         value: 30 + Math.round((completedTiles / totalTiles) * 58),
-        stage: `Rekonstruerer skarpe detaljer · felt ${completedTiles}/${totalTiles}`,
+        stage: `Reconstructing sharp details · tile ${completedTiles}/${totalTiles}`,
       });
       await nextFrame();
     }
@@ -234,26 +234,26 @@ export async function runSuperResolution(
   targetHeight: number,
   onProgress: (progress: SuperResolutionProgress) => void,
 ): Promise<SuperResolutionResult> {
-  onProgress({ value: 3, stage: 'Læser originalens pixels' });
+  onProgress({ value: 3, stage: 'Reading original pixels' });
   const bitmap = await createImageBitmap(source);
   const sourceCanvas = createCanvas(bitmap.width, bitmap.height);
   getContext(sourceCanvas).drawImage(bitmap, 0, 0);
   bitmap.close();
 
   let { upscaler, backend } = await loadEngine(onProgress);
-  onProgress({ value: 29, stage: `Swin2SR er klar på ${backend}` });
+  onProgress({ value: 29, stage: `Swin2SR is ready on ${backend}` });
 
   let nativeOutput: HTMLCanvasElement;
   try {
     nativeOutput = await nativeFourTimesPass(sourceCanvas, upscaler, onProgress);
   } catch (error) {
     if (backend !== 'WebGPU') throw error;
-    onProgress({ value: 12, stage: 'GPU-inferens fejlede · fortsætter på kompatibel motor' });
+    onProgress({ value: 12, stage: 'GPU inference failed · continuing on compatible engine' });
     await upscaler.dispose?.().catch(() => undefined);
     ({ upscaler, backend } = await loadEngine(onProgress, true));
     nativeOutput = await nativeFourTimesPass(sourceCanvas, upscaler, onProgress);
   }
-  onProgress({ value: 91, stage: 'Låser den valgte outputstørrelse' });
+  onProgress({ value: 91, stage: 'Locking the selected output size' });
   const exactOutput = resizePrecisely(
     nativeOutput,
     nativeOutput.width,
@@ -269,7 +269,7 @@ export async function runSuperResolution(
   exactContext.drawImage(alphaMask, 0, 0);
   exactContext.globalCompositeOperation = 'source-over';
 
-  onProgress({ value: 98, stage: 'Eksporterer tabsfrit PNG' });
+  onProgress({ value: 98, stage: 'Exporting lossless PNG' });
   return {
     blob: await canvasToBlob(exactOutput),
     backend,

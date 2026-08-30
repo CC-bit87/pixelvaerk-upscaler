@@ -1,13 +1,20 @@
 {
-  "name": "sites-project",
+  "name": "pixelvaerk-upscaler",
   "version": "0.1.0",
   "private": true,
+  "description": "A free, private, browser-based image upscaler powered by non-generative Swin2SR super-resolution.",
+  "license": "MIT",
+  "repository": "https://github.com/CC-bit87/pixelvaerk-upscaler",
+  "homepage": "https://cc-bit87.github.io/pixelvaerk-upscaler/",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "vinext dev",
+    "dev:pages": "vite --config vite.pages.config.ts",
     "build": "vinext build",
+    "build:pages": "vite build --config vite.pages.config.ts",
+    "preview:pages": "vite preview --config vite.pages.config.ts",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
     "format": "oxfmt"
