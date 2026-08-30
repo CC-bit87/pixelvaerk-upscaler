@@ -2,6 +2,9 @@
 
 Pixelvaerk is a free, private image upscaler that runs entirely in your browser. It uses the non-generative **Swin2SR real-world x4 PSNR** model to reconstruct sharper detail without sending your image to an image-generation API.
 
+<img width="3777" height="1602" alt="image" src="https://github.com/user-attachments/assets/5ed579ea-f91e-4bb7-9156-891680ff6ce4" />
+
+
 ## Features
 
 - 2×, 4×, 8×, 16×, and 32× output options
